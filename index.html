@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>تجربة سرعة الحفظ</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="تجربة">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{--bg:#fff;--fg:#14213d;--mut:#5b6475;--line:#e3e7ee;--blue:#1557b0;--soft:#f4f6fa;--ok:#1f8f5a}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1420;--fg:#e8ecf5;--mut:#9aa5ba;--line:#262d3d;--blue:#6aa3f0;--soft:#171d2c;--ok:#4cc38a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 24px)}
+h1{font-size:20px;margin:16px 0 4px}
+.note{font-size:13px;color:var(--mut);line-height:1.7;margin:0 0 12px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<h1>تجربة سرعة الحفظ</h1>
+<p class="note">للتجربة فقط وليست التطبيق. جرّب إدخال عملية، ثم افصل الإنترنت وأدخل أخرى، ثم أغلق الصفحة وافتحها وانظر هل بقيت العمليات.</p>
+
+<style>
+.sec{margin:12px 0;padding:14px;border-radius:16px;background:var(--soft)}
+input[type=text]{width:100%;height:64px;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:32px;text-align:center;direction:ltr}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.chip{height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;font-size:16px}
+.chip.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.photo{display:flex;align-items:center;justify-content:center;height:56px;margin-top:12px;border-radius:14px;border:2px dashed var(--mut);color:var(--blue);font-size:16px;cursor:pointer}
+.photo input{display:none}
+.save{width:100%;height:64px;margin-top:12px;border:0;border-radius:18px;background:var(--blue);color:#fff;font:inherit;font-size:20px;font-weight:600}
+.save:disabled{opacity:.5}
+.res{margin-top:12px;font-size:15px;line-height:1.9;min-height:28px}
+.res b{color:var(--ok);font-size:22px;direction:ltr;display:inline-block}
+.stat{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+.stat:last-child{border:0}
+.stat span:last-child{direction:ltr;font-weight:600}
+.row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}
+.row small{color:var(--mut)}
+</style>
+
+<div class="sec">
+<input id="amt" type="text" inputmode="decimal" placeholder="0" autocomplete="off" aria-label="المبلغ">
+<div class="chips" id="chips"></div>
+<label class="photo" id="photoLbl"><input id="file" type="file" accept="image/*" capture="environment">+ صورة الفاتورة (اختياري)</label>
+<button class="save" id="save">حفظ</button>
+<div class="res" id="res"></div>
+</div>
+
+<div class="sec" id="stats"></div>
+<div class="sec"><div style="font-weight:600;margin-bottom:4px">آخر العمليات</div><div id="list"></div></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const ITEMS=['مقاضي','مطاعم','بنزين','صيدلية','أخرى'];
+let db=null,mem=[],item=ITEMS[0],photoFile=null,storageOk=true,persistMsg='لم يُطلب';
+const fmtKB=b=>(b/1024).toFixed(0)+' KB';
+const ms=n=>n.toFixed(1)+' ms';
+function openDb(){return new Promise((res,rej)=>{try{const r=indexedDB.open('proto-speed',1);r.onupgradeneeded=()=>r.result.createObjectStore('ops',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}})}
+function putRec(rec){return new Promise((res,rej)=>{if(!db){mem.push(rec);return res()}const tx=db.transaction('ops','readwrite');tx.objectStore('ops').put(rec);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error)})}
+function getAll(){return new Promise((res,rej)=>{if(!db)return res(mem.slice());const q=db.transaction('ops').objectStore('ops').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})}
+async function shrink(file){const bmp=await createImageBitmap(file);const k=Math.min(1,1280/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.7));return blob.arrayBuffer()}
+function uid(){try{return crypto.randomUUID()}catch(e){return Date.now()+'-'+Math.random().toString(16).slice(2)}}
+async function render(){
+ const all=(await getAll()).sort((a,b)=>b.at-a.at);
+ const bytes=all.reduce((s,r)=>s+(r.photo?r.photo.byteLength:0),0);
+ let est='';try{if(navigator.storage&&navigator.storage.estimate){const e=await navigator.storage.estimate();est=fmtKB(e.usage||0)}}catch(e){}
+ $('stats').innerHTML=
+  '<div class="stat"><span>العمليات المحفوظة</span><span>'+all.length+'</span></div>'+
+  '<div class="stat"><span>حجم الصور</span><span>'+fmtKB(bytes)+'</span></div>'+
+  '<div class="stat"><span>المخزن</span><span>'+(db?'IndexedDB':'ذاكرة مؤقتة فقط')+'</span></div>'+
+  '<div class="stat"><span>اتصال الإنترنت</span><span>'+(navigator.onLine?'متصل':'غير متصل')+'</span></div>'+
+  '<div class="stat"><span>تخزين دائم</span><span>'+persistMsg+'</span></div>'+
+  (est?'<div class="stat"><span>المستخدم من المتصفح</span><span>'+est+'</span></div>':'');
+ $('list').innerHTML=all.slice(0,8).map(r=>'<div class="row"><span>'+r.item+'<br><small>'+new Date(r.at).toLocaleTimeString('ar-SA')+(r.photo?' · صورة '+fmtKB(r.photo.byteLength):'')+'</small></span><span dir="ltr">'+r.amount.toFixed(2)+'</span></div>').join('')||'<div class="row"><small>لا شيء بعد</small></div>';
+}
+function drawChips(){$('chips').innerHTML=ITEMS.map(i=>'<button class="chip'+(i===item?' on':'')+'" data-i="'+i+'">'+i+'</button>').join('')}
+$('chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;item=b.dataset.i;drawChips()});
+$('file').addEventListener('change',e=>{photoFile=e.target.files[0]||null;$('photoLbl').lastChild.textContent=photoFile?'✓ تم اختيار الصورة':'+ صورة الفاتورة (اختياري)'});
+$('save').addEventListener('click',async()=>{
+ const v=parseFloat(($('amt').value||'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+ if(!(v>0)){$('res').textContent='اكتب المبلغ أولاً';return}
+ const t0=performance.now();let photo=null,tShrink=0;
+ try{
+  if(photoFile){const a=performance.now();photo=await shrink(photoFile);tShrink=performance.now()-a}
+  const b=performance.now();
+  await putRec({id:uid(),amount:v,item,at:Date.now(),photo});
+  const tDb=performance.now()-b,total=performance.now()-t0;
+  $('res').innerHTML='حُفظ في <b>'+ms(total)+'</b><br>الكتابة على الجوال: '+ms(tDb)+(photo?'<br>تصغير الصورة: '+ms(tShrink)+' · حجمها '+fmtKB(photo.byteLength):'');
+  $('amt').value='';photoFile=null;$('file').value='';$('photoLbl').lastChild.textContent='+ صورة الفاتورة (اختياري)';
+  await render();
+ }catch(err){$('res').textContent='تعذّر الحفظ: '+(err&&err.message||err)}
+});
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{})}
+addEventListener('online',render);addEventListener('offline',render);
+(async()=>{
+ drawChips();
+ try{db=await openDb()}catch(e){db=null}
+ try{if(navigator.storage&&navigator.storage.persist){persistMsg=(await navigator.storage.persist())?'مفعّل':'لم يُمنح'}else persistMsg='غير مدعوم'}catch(e){persistMsg='غير مدعوم'}
+ await render();
+})();
+</script>
+</body>
+</html>
