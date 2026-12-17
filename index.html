@@ -20,7 +20,7 @@ h1{font-size:20px;margin:16px 0 4px}
 </style>
 </head>
 <body>
-<h1>تجربة سرعة الحفظ</h1>
+<h1>تجربة سرعة الحفظ · v3</h1>
 <p class="note">للتجربة فقط وليست التطبيق. جرّب إدخال عملية، ثم افصل الإنترنت وأدخل أخرى، ثم أغلق الصفحة وافتحها وانظر هل بقيت العمليات.</p>
 
 <style>
@@ -96,6 +96,7 @@ $('file').addEventListener('change',e=>{photoFile=e.target.files[0]||null;$('pho
 $('save').addEventListener('click',async()=>{
  const v=parseFloat(($('amt').value||'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
  if(!(v>0)){$('res').textContent='اكتب المبلغ أولاً';return}
+ if(linked()&&needsRenew()){renewNow().catch(()=>{})}
  const t0=performance.now();let photo=null,tShrink=0;
  try{
   if(photoFile){const a=performance.now();photo=await shrink(photoFile);tShrink=performance.now()-a}
@@ -130,16 +131,29 @@ function initTc(){
  tc=google.accounts.oauth2.initTokenClient({client_id:CID,scope:SCOPE,
   callback:r=>{if(r.error){if(waiter){waiter.rej(new Error(r.error));waiter=null}return}
    tok=r.access_token;tokExp=Date.now()+(Number(r.expires_in||3600)-60)*1000;
-   try{localStorage.setItem('gtok',JSON.stringify({t:tok,exp:tokExp}))}catch(e){}
+   try{localStorage.setItem('gtok',JSON.stringify({t:tok,exp:tokExp}));localStorage.setItem('glinked','1')}catch(e){}
    status();if(waiter){waiter.res(tok);waiter=null}},
   error_callback:e=>{if(waiter){waiter.rej(new Error((e&&(e.type||e.message))||'error'));waiter=null}}});
  return true}
+let renewing=null;
+function renewNow(){
+ if(tok&&Date.now()<tokExp)return Promise.resolve(tok);
+ if(renewing)return renewing;
+ if(!initTc())return Promise.reject(new Error('مكتبة Google لم تكتمل بعد'));
+ renewing=new Promise((res,rej)=>{waiter={res,rej};
+  setTimeout(()=>{if(waiter){waiter.rej(new Error('انتهت المهلة'));waiter=null}},120000);
+  try{tc.requestAccessToken({prompt:''})}catch(e){waiter=null;rej(e)}}).finally(()=>{renewing=null});
+ return renewing}
 function getToken(interactive){
  if(tok&&Date.now()<tokExp)return Promise.resolve(tok);
- if(!initTc())return Promise.reject(new Error('مكتبة Google غير محمّلة (لا إنترنت؟)'));
- return new Promise((res,rej)=>{waiter={res,rej};
-  setTimeout(()=>{if(waiter){waiter.rej(new Error('انتهت المهلة'));waiter=null}},interactive?120000:15000);
-  try{tc.requestAccessToken({prompt:interactive?'':'none'})}catch(e){waiter=null;rej(e)}})}
+ if(interactive||renewing)return renewNow();
+ return Promise.reject(new Error('بانتظار لمستك لتجديد الربط'))}
+const linked=()=>{try{return localStorage.getItem('glinked')==='1'||!!localStorage.getItem('gtok')}catch(e){return false}};
+const needsRenew=()=>!(tok&&Date.now()<tokExp);
+(function pollLib(){let n=0;const t=setInterval(()=>{n++;if(initTc()||n>80)clearInterval(t)},250)})();
+addEventListener('pointerdown',()=>{
+ if(linked()&&needsRenew()){dlog('لمسة أولى: تجديد الربط');renewNow().then(uploadPending).catch(e=>dlog('لم يُجدَّد الربط: '+(e&&e.message||e)))}
+},{capture:true,once:true});
 async function api(url,opt){opt=opt||{};const t=await getToken(false);opt.headers=Object.assign({Authorization:'Bearer '+t},opt.headers||{});const r=await fetch(url,opt);if(!r.ok)throw new Error('Drive '+r.status);return r}
 async function ensureFolder(){
  if(folderId)return folderId;
